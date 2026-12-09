@@ -121,6 +121,12 @@
         text-overflow: ellipsis;
         font-family: monospace;
       }
+      #boot-detail {
+        margin-top: 14px; width: min(560px, 88vw); max-height: 180px;
+        overflow: auto; padding: 10px; border: 1px solid #333;
+        border-radius: 6px; background: #111; color: #b9dce0;
+        font: 11px/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+      }
     </style>
 </head>
 <body>
@@ -135,6 +141,7 @@
       <div id="boot-title">Kerbal Space Program</div>
       <div id="progress-box"><div id="progress-bar"></div></div>
       <div id="boot-chunk">Initializing boot sequence...</div>
+      <div id="boot-detail">Diagnostics starting...</div>
     </div>
 
     <canvas id="unityCanvas" tabindex="-1"></canvas>
@@ -189,6 +196,28 @@
         const loadStatus = document.getElementById("boot-chunk");
         const progFill = document.getElementById("progress-bar");
         const canvas = document.getElementById("unityCanvas");
+        const detail = document.getElementById("boot-detail");
+        const bootStarted = performance.now();
+        let lastUnityProgressAt = 0, lastUnityPercent = -1, currentStage = "Initializing";
+        function diagnostic(message) {
+          const elapsed = ((performance.now() - bootStarted) / 1000).toFixed(1);
+          const memory = performance.memory ? " | JS heap " + Math.round(performance.memory.usedJSHeapSize / 1048576) + "/" + Math.round(performance.memory.jsHeapSizeLimit / 1048576) + " MB" : "";
+          const line = "[" + elapsed + "s] " + message + memory;
+          console.log("[KSP]", line);
+          if (detail) { detail.textContent += "\n" + line; detail.scrollTop = detail.scrollHeight; }
+        }
+        function stage(name) { currentStage = name; diagnostic("STAGE: " + name); }
+        window.addEventListener("error", event => diagnostic("WINDOW ERROR: " + (event.message || "unknown error") + (event.filename ? " (" + event.filename + ":" + event.lineno + ")" : "")));
+        window.addEventListener("unhandledrejection", event => diagnostic("UNHANDLED PROMISE: " + String(event.reason && (event.reason.stack || event.reason.message) || event.reason)));
+        canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); diagnostic("WEBGL CONTEXT LOST"); });
+        diagnostic("Browser: " + navigator.userAgent);
+        diagnostic("Device memory estimate: " + (navigator.deviceMemory || "unavailable") + " GB; hardware threads: " + (navigator.hardwareConcurrency || "unknown"));
+        setInterval(() => {
+          if (lastUnityProgressAt && performance.now() - lastUnityProgressAt > 15000) {
+            diagnostic("WARNING: Unity progress unchanged for 15+ seconds (last " + lastUnityPercent + "%; stage " + currentStage + ")");
+            lastUnityProgressAt = performance.now();
+          }
+        }, 5000);
 
         async function fetchChunkWithFallback(path) {
           const urls = [
@@ -231,6 +260,7 @@
 
         async function bootKSP() {
           try {
+            stage("Downloading game data (~380 MB)");
             loadStatus.textContent = "Downloading Game Data files (~380 MB)...";
             const dataBlob = await fetchAndMergeParts("Build/Build.data", 21, (i, total) => {
               var pct = Math.round((i / (total + 7)) * 70);
@@ -239,6 +269,7 @@
             });
             const dataUrl = URL.createObjectURL(dataBlob);
 
+            stage("Downloading WebAssembly engine");
             loadStatus.textContent = "Downloading WebAssembly Engine...";
             const wasmBlob = await fetchAndMergeParts("Build/Build.wasm", 3, (i, total) => {
               var pct = Math.round(70 + ((i / total) * 15));
@@ -247,6 +278,7 @@
             });
             const wasmUrl = URL.createObjectURL(wasmBlob);
 
+            stage("Downloading and assembling core packs");
             loadStatus.textContent = "Assembling Core Packs...";
             const core0Blob = await fetchAndMergeParts("StreamingAssets/ksp/core.000.pack", 3, () => {});
             const core1Blob = await fetchAndMergeParts("StreamingAssets/ksp/core.001.pack", 2, () => {});
@@ -264,12 +296,14 @@
             };
 
             progFill.style.width = "95%";
+            stage("Loading Unity framework and loader");
             loadStatus.textContent = "Loading Unity Framework...";
 
             const loaderScript = document.createElement("script");
             loaderScript.src = JSDELIVR + "Build/Build.loader.js?t=" + Date.now();
 
             loaderScript.onload = function () {
+              stage("Unity loader downloaded; creating Unity instance");
               var config = {
                 dataUrl: dataUrl,
                 frameworkUrl: JSDELIVR + "Build/Build.framework.js",
@@ -280,23 +314,28 @@
                 productVersion: "1.12.4"
               };
 
+              stage("Unity initialization running");
               createUnityInstance(canvas, config, function (progress) {
                 var pct = Math.round(progress * 100);
+                lastUnityProgressAt = performance.now();
+                if (pct !== lastUnityPercent) { lastUnityPercent = pct; diagnostic("Unity progress: " + pct + "%"); }
                 progFill.style.width = pct + "%";
                 loadStatus.textContent = progress >= 1 ? "Starting Engine..." : "Booting KSP: " + pct + "%";
               }).then(function (instance) {
+                stage("Unity initialized successfully");
                 document.getElementById("boot-overlay").style.display = "none";
                 window.unityInstance = instance;
-              }).catch(function (message) { 
-                alert("Unity Engine Boot Error: " + message); 
+              }).catch(function (message) {
+                diagnostic("UNITY BOOT REJECTED: " + String(message && (message.stack || message.message) || message));
+                loadStatus.textContent = "Unity error — see diagnostics";
               });
             };
 
-            loaderScript.onerror = function () { alert("Could not load Build.loader.js"); };
+            loaderScript.onerror = function () { diagnostic("FAILED to load Build.loader.js"); loadStatus.textContent = "Could not load Build.loader.js"; };
             document.body.appendChild(loaderScript);
 
           } catch (err) {
-            alert("KSP Boot Error: " + err.message);
+            diagnostic("BOOT ERROR: " + String(err && (err.stack || err.message) || err));
             loadStatus.textContent = "Error: " + err.message;
           }
         }
