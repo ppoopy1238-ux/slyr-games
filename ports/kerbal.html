@@ -77,6 +77,33 @@
         z-index: 200000;
       }
 
+      #error-popup {
+        position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+        padding: 18px; background: rgba(0,0,0,.78); z-index: 300000;
+      }
+      #error-card {
+        width: min(680px, 94vw); max-height: 82vh; display: flex; flex-direction: column;
+        background: #171717; border: 1px solid #a33; border-radius: 10px;
+        box-shadow: 0 18px 60px rgba(0,0,0,.7); overflow: hidden;
+      }
+      #error-heading {
+        padding: 14px 16px; background: #351515; color: #ffdada;
+        font-size: 17px; font-weight: 700; border-bottom: 1px solid #633;
+      }
+      #error-intro { padding: 10px 16px 0; color: #ddd; font-size: 13px; }
+      #error-list {
+        margin: 12px 16px; padding: 12px; overflow: auto; min-height: 90px;
+        max-height: 48vh; white-space: pre-wrap; overflow-wrap: anywhere;
+        background: #090909; border: 1px solid #444; border-radius: 6px;
+        color: #ffc4c4; font: 12px/1.5 monospace;
+      }
+      #error-actions { display: flex; justify-content: flex-end; gap: 8px; padding: 0 16px 14px; }
+      #error-actions button {
+        padding: 8px 13px; border-radius: 5px; border: 1px solid #666;
+        background: #292929; color: white; cursor: pointer;
+      }
+      #error-actions button:hover { background: #414141; }
+
       /* Loading Screen */
       #boot-overlay {
         position: fixed;
@@ -136,6 +163,18 @@
     </div>
 
     <div id="toast"></div>
+
+    <div id="error-popup" role="alertdialog" aria-modal="true" aria-labelledby="error-heading">
+      <div id="error-card">
+        <div id="error-heading">KSP encountered an error</div>
+        <div id="error-intro">The game could not continue normally. You can close this window and copy the error details to share them.</div>
+        <pre id="error-list">No error details recorded.</pre>
+        <div id="error-actions">
+          <button id="error-copy" type="button">Copy error details</button>
+          <button id="error-close" type="button">Close</button>
+        </div>
+      </div>
+    </div>
 
     <div id="boot-overlay">
       <div id="boot-title">Kerbal Space Program</div>
@@ -199,6 +238,36 @@
         const detail = document.getElementById("boot-detail");
         const bootStarted = performance.now();
         let lastUnityProgressAt = 0, lastUnityPercent = -1, currentStage = "Initializing";
+        const errorPopup = document.getElementById("error-popup");
+        const errorList = document.getElementById("error-list");
+        const errorMessages = [];
+        function showErrorPopup(message) {
+          const elapsed = ((performance.now() - bootStarted) / 1000).toFixed(1);
+          const entry = "[" + elapsed + "s] " + String(message || "Unknown error") +
+            "\\nStage: " + currentStage;
+          errorMessages.push(entry);
+          if (errorList) errorList.textContent = errorMessages.join("\\n\\n");
+          if (errorPopup) errorPopup.style.display = "flex";
+        }
+        document.getElementById("error-close").addEventListener("click", () => {
+          if (errorPopup) errorPopup.style.display = "none";
+        });
+        document.getElementById("error-copy").addEventListener("click", async () => {
+          const text = errorMessages.join("\\n\\n") || "No error details recorded.";
+          try {
+            await navigator.clipboard.writeText(text);
+            showToast("Error details copied");
+          } catch (_) {
+            if (errorList) {
+              const range = document.createRange();
+              range.selectNodeContents(errorList);
+              const selection = window.getSelection();
+              selection.removeAllRanges();
+              selection.addRange(range);
+              showToast("Select and copy the highlighted error text");
+            }
+          }
+        });
         function diagnostic(message) {
           const elapsed = ((performance.now() - bootStarted) / 1000).toFixed(1);
           const memory = performance.memory ? " | JS heap " + Math.round(performance.memory.usedJSHeapSize / 1048576) + "/" + Math.round(performance.memory.jsHeapSizeLimit / 1048576) + " MB" : "";
@@ -209,10 +278,20 @@
         function stage(name) { currentStage = name; diagnostic("STAGE: " + name); }
         window.addEventListener("error", event => {
           const detailText = event.error && (event.error.stack || event.error.message) ? " | detail: " + (event.error.stack || event.error.message) : "";
-          diagnostic("WINDOW ERROR: " + (event.message || "unknown error") + (event.filename ? " (" + event.filename + ":" + event.lineno + ")" : "") + detailText);
+          const message = "WINDOW ERROR: " + (event.message || "unknown error") + (event.filename ? " (" + event.filename + ":" + event.lineno + ")" : "") + detailText;
+          diagnostic(message);
+          showErrorPopup(message);
         });
-        window.addEventListener("unhandledrejection", event => diagnostic("UNHANDLED PROMISE: " + String(event.reason && (event.reason.stack || event.reason.message) || event.reason)));
-        canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); diagnostic("WEBGL CONTEXT LOST"); });
+        window.addEventListener("unhandledrejection", event => {
+          const message = "UNHANDLED PROMISE: " + String(event.reason && (event.reason.stack || event.reason.message) || event.reason);
+          diagnostic(message);
+          showErrorPopup(message);
+        });
+        canvas.addEventListener("webglcontextlost", event => {
+          event.preventDefault();
+          diagnostic("WEBGL CONTEXT LOST");
+          showErrorPopup("WEBGL CONTEXT LOST — the graphics context used by KSP was lost.");
+        });
         diagnostic("Browser: " + navigator.userAgent);
         diagnostic("Device memory estimate: " + (navigator.deviceMemory || "unavailable") + " GB; hardware threads: " + (navigator.hardwareConcurrency || "unknown"));
 
@@ -450,16 +529,25 @@
                 document.getElementById("boot-overlay").style.display = "none";
                 window.unityInstance = instance;
               }).catch(function (message) {
-                diagnostic("UNITY BOOT REJECTED: " + String(message && (message.stack || message.message) || message));
+                const errorText = "UNITY BOOT REJECTED: " + String(message && (message.stack || message.message) || message);
+                diagnostic(errorText);
+                showErrorPopup(errorText);
                 loadStatus.textContent = "Unity error — see diagnostics";
               });
             };
 
-            loaderScript.onerror = function () { diagnostic("FAILED to load Build.loader.js"); loadStatus.textContent = "Could not load Build.loader.js"; };
+            loaderScript.onerror = function () {
+              const errorText = "FAILED to load Build.loader.js";
+              diagnostic(errorText);
+              showErrorPopup(errorText);
+              loadStatus.textContent = "Could not load Build.loader.js";
+            };
             document.body.appendChild(loaderScript);
 
           } catch (err) {
-            diagnostic("BOOT ERROR: " + String(err && (err.stack || err.message) || err));
+            const errorText = "BOOT ERROR: " + String(err && (err.stack || err.message) || err);
+            diagnostic(errorText);
+            showErrorPopup(errorText);
             loadStatus.textContent = "Error: " + err.message;
           }
         }
