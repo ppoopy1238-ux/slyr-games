@@ -207,7 +207,10 @@
           if (detail) { detail.textContent += "\n" + line; detail.scrollTop = detail.scrollHeight; }
         }
         function stage(name) { currentStage = name; diagnostic("STAGE: " + name); }
-        window.addEventListener("error", event => diagnostic("WINDOW ERROR: " + (event.message || "unknown error") + (event.filename ? " (" + event.filename + ":" + event.lineno + ")" : "")));
+        window.addEventListener("error", event => {
+          const detailText = event.error && (event.error.stack || event.error.message) ? " | detail: " + (event.error.stack || event.error.message) : "";
+          diagnostic("WINDOW ERROR: " + (event.message || "unknown error") + (event.filename ? " (" + event.filename + ":" + event.lineno + ")" : "") + detailText);
+        });
         window.addEventListener("unhandledrejection", event => diagnostic("UNHANDLED PROMISE: " + String(event.reason && (event.reason.stack || event.reason.message) || event.reason)));
         canvas.addEventListener("webglcontextlost", event => { event.preventDefault(); diagnostic("WEBGL CONTEXT LOST"); });
         diagnostic("Browser: " + navigator.userAgent);
@@ -224,21 +227,24 @@
             GITHUB_RAW + path + "?t=" + Date.now(),
             JSDELIVR + path + "?t=" + Date.now()
           ];
+          let lastError = null;
 
           for (const url of urls) {
             try {
               const res = await fetch(url, { cache: "no-store" });
-              if (res.ok) {
-                const buf = await res.arrayBuffer();
-                const headerText = new TextDecoder().decode(buf.slice(0, 30));
-                if (headerText.startsWith("version https://git-lfs")) {
-                  throw new Error("File is still a Git LFS pointer: " + path);
-                }
-                return buf;
+              if (!res.ok) throw new Error("HTTP " + res.status + " from " + new URL(url).hostname);
+              const partBlob = await res.blob();
+              const headerText = await partBlob.slice(0, 30).text();
+              if (headerText.startsWith("version https://git-lfs")) {
+                throw new Error("File is still a Git LFS pointer: " + path);
               }
-            } catch (e) {}
+              return partBlob;
+            } catch (e) {
+              lastError = e;
+              diagnostic("Chunk source failed for " + path + ": " + String(e && e.message || e));
+            }
           }
-          throw new Error("Could not download valid binary chunk: " + path);
+          throw new Error("Could not download valid binary chunk: " + path + (lastError ? " (" + String(lastError.message || lastError) + ")" : ""));
         }
 
         async function fetchAndMergeParts(basePath, count, onProgress) {
@@ -246,46 +252,50 @@
           for (let i = 0; i < count; i++) {
             partPaths.push(basePath + ".part" + String(i).padStart(3, "0"));
           }
-          partPaths.sort();
 
-          const buffers = [];
+          const blobs = [];
           for (let i = 0; i < partPaths.length; i++) {
             const partName = partPaths[i];
             if (onProgress) onProgress(i, count, partName);
-            const buf = await fetchChunkWithFallback(partName);
-            buffers.push(buf);
+            blobs.push(await fetchChunkWithFallback(partName));
           }
-          return new Blob(buffers, { type: 'application/octet-stream' });
+          const mergedBlob = new Blob(blobs, { type: "application/octet-stream" });
+          blobs.length = 0;
+          return mergedBlob;
         }
 
         async function bootKSP() {
           try {
             stage("Downloading game data (~380 MB)");
             loadStatus.textContent = "Downloading Game Data files (~380 MB)...";
-            const dataBlob = await fetchAndMergeParts("Build/Build.data", 21, (i, total) => {
+            let dataBlob = await fetchAndMergeParts("Build/Build.data", 21, (i, total) => {
               var pct = Math.round((i / (total + 7)) * 70);
               progFill.style.width = pct + "%";
               loadStatus.textContent = "Loading Data part (" + (i+1) + "/" + total + ")";
             });
             const dataUrl = URL.createObjectURL(dataBlob);
+            dataBlob = null; // The object URL now owns the data; release this JS reference.
 
             stage("Downloading WebAssembly engine");
             loadStatus.textContent = "Downloading WebAssembly Engine...";
-            const wasmBlob = await fetchAndMergeParts("Build/Build.wasm", 3, (i, total) => {
+            let wasmBlob = await fetchAndMergeParts("Build/Build.wasm", 3, (i, total) => {
               var pct = Math.round(70 + ((i / total) * 15));
               progFill.style.width = pct + "%";
               loadStatus.textContent = "Loading Engine part (" + (i+1) + "/" + total + ")";
             });
             const wasmUrl = URL.createObjectURL(wasmBlob);
+            wasmBlob = null; // Release the temporary JS reference after creating the object URL.
 
             stage("Downloading and assembling core packs");
             loadStatus.textContent = "Assembling Core Packs...";
-            const core0Blob = await fetchAndMergeParts("StreamingAssets/ksp/core.000.pack", 3, () => {});
-            const core1Blob = await fetchAndMergeParts("StreamingAssets/ksp/core.001.pack", 2, () => {});
+            let core0Blob = await fetchAndMergeParts("StreamingAssets/ksp/core.000.pack", 3, () => {});
+            let core1Blob = await fetchAndMergeParts("StreamingAssets/ksp/core.001.pack", 2, () => {});
             
             const originalFetch = window.fetch;
             const core0Url = URL.createObjectURL(core0Blob);
             const core1Url = URL.createObjectURL(core1Blob);
+            core0Blob = null;
+            core1Blob = null;
 
             window.fetch = async function(resource, init) {
               if (typeof resource === 'string') {
@@ -300,6 +310,7 @@
             loadStatus.textContent = "Loading Unity Framework...";
 
             const loaderScript = document.createElement("script");
+            loaderScript.crossOrigin = "anonymous";
             loaderScript.src = JSDELIVR + "Build/Build.loader.js?t=" + Date.now();
 
             loaderScript.onload = function () {
