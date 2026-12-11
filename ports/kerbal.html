@@ -315,11 +315,25 @@
 
             loaderScript.onload = function () {
               stage("Unity loader downloaded; creating Unity instance");
+              // Lower render resolution on modest devices to reduce GPU pixel workload.
+              // Unity keeps the visible canvas size while rendering fewer internal pixels.
+              const deviceMemoryGB = Number(navigator.deviceMemory || 0);
+              const cpuThreads = Number(navigator.hardwareConcurrency || 0);
+              const lowSpecDevice = (deviceMemoryGB > 0 && deviceMemoryGB <= 8) ||
+                                    (cpuThreads > 0 && cpuThreads <= 4);
+              const renderScale = lowSpecDevice ? 0.8 : Math.min(window.devicePixelRatio || 1, 1.5);
+              diagnostic("Graphics mode: " + (lowSpecDevice ? "performance" : "standard") +
+                         "; render scale " + renderScale + "x");
+
               var config = {
                 dataUrl: dataUrl,
                 frameworkUrl: JSDELIVR + "Build/Build.framework.js",
                 codeUrl: wasmUrl,
                 streamingAssetsUrl: JSDELIVR + "StreamingAssets",
+                devicePixelRatio: renderScale,
+                webglContextAttributes: {
+                  powerPreference: "high-performance"
+                },
                 companyName: "Squad",
                 productName: "Kerbal Space Program",
                 productVersion: "1.12.4"
