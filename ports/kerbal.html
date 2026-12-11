@@ -158,6 +158,17 @@
 </head>
 <body>
     <div id="top-bar">
+      <label class="hud-btn" for="render-scale" style="display:flex;align-items:center;gap:6px;">Render
+        <select id="render-scale" style="background:#222;color:#fff;border:1px solid #555;border-radius:3px;padding:3px;font:inherit;">
+          <option value="auto">Auto</option>
+          <option value="0.25">0.25x</option>
+          <option value="0.4">0.40x</option>
+          <option value="0.6">0.60x</option>
+          <option value="0.8">0.80x</option>
+          <option value="1">1.00x</option>
+          <option value="1.25">1.25x</option>
+        </select>
+      </label>
       <button class="hud-btn" id="ab-btn" title="Open cloaked in about:blank">About:Blank</button>
       <button class="hud-btn" id="fs-btn" title="Toggle Fullscreen">Fullscreen</button>
     </div>
@@ -499,9 +510,28 @@
               const cpuThreads = Number(navigator.hardwareConcurrency || 0);
               const lowSpecDevice = (deviceMemoryGB > 0 && deviceMemoryGB <= 8) ||
                                     (cpuThreads > 0 && cpuThreads <= 4);
-              const renderScale = lowSpecDevice ? 0.8 : Math.min(window.devicePixelRatio || 1, 1.5);
+              // The user can choose a lower internal render resolution before startup.
+              // The selection is saved locally and applies on the next launch/reload.
+              const renderSelect = document.getElementById("render-scale");
+              let savedRenderChoice = "auto";
+              try { savedRenderChoice = localStorage.getItem("ksp-render-scale") || "auto"; } catch (_) {}
+              if (renderSelect) {
+                if ([...renderSelect.options].some(option => option.value === savedRenderChoice)) {
+                  renderSelect.value = savedRenderChoice;
+                }
+                renderSelect.addEventListener("change", function() {
+                  try { localStorage.setItem("ksp-render-scale", renderSelect.value); } catch (_) {}
+                  showToast("Render scale saved. Reload KSP to apply it.");
+                });
+              }
+              const autoRenderScale = lowSpecDevice ? 0.8 : Math.min(window.devicePixelRatio || 1, 1.5);
+              const chosenRenderScale = renderSelect ? renderSelect.value : savedRenderChoice;
+              const renderScale = chosenRenderScale === "auto"
+                ? autoRenderScale
+                : Math.max(0.25, Math.min(1.5, Number(chosenRenderScale) || autoRenderScale));
               diagnostic("Graphics mode: " + (lowSpecDevice ? "performance" : "standard") +
-                         "; render scale " + renderScale + "x");
+                         "; render scale " + renderScale + "x" +
+                         (chosenRenderScale === "auto" ? " (automatic)" : " (manual)"));
 
               var config = {
                 dataUrl: dataUrl,
