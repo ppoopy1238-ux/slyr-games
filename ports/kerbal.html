@@ -263,7 +263,58 @@
         probeWebGL("WebGL 2", "webgl2");
         probeWebGL("WebGL 1", "webgl");
 
+        // Observe Unity's real canvas context request without creating a competing test context.
+        // This tells us whether Unity gets as far as creating WebGL on the actual game canvas.
+        let unityContextRequests = 0;
+        let unityContextCreated = false;
+        let unityContextType = "not requested";
+        const originalGetContext = HTMLCanvasElement.prototype.getContext;
+        HTMLCanvasElement.prototype.getContext = function(type, attributes) {
+          const isGameCanvas = this === canvas;
+          let context;
+          try {
+            context = originalGetContext.call(this, type, attributes);
+          } catch (e) {
+            if (isGameCanvas) diagnostic("UNITY CANVAS getContext(" + type + ") THREW: " + String(e && e.message || e));
+            throw e;
+          }
+          if (isGameCanvas) {
+            unityContextRequests++;
+            unityContextType = String(type);
+            diagnostic("UNITY CANVAS requested " + type + "; context " + (context ? "CREATED" : "NULL") +
+              "; request #" + unityContextRequests);
+            if (context && !unityContextCreated) {
+              unityContextCreated = true;
+              const attrs = context.getContextAttributes ? context.getContextAttributes() : null;
+              diagnostic("UNITY CANVAS context attributes: " + JSON.stringify(attrs || {}));
+              try {
+                const debugInfo = context.getExtension && context.getExtension("WEBGL_debug_renderer_info");
+                const renderer = debugInfo
+                  ? context.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL)
+                  : context.getParameter(context.RENDERER);
+                diagnostic("UNITY CANVAS actual renderer: " + String(renderer || "not exposed").slice(0, 180));
+                diagnostic("UNITY CANVAS actual limits: texture=" + context.getParameter(context.MAX_TEXTURE_SIZE) +
+                  ", renderbuffer=" + context.getParameter(context.MAX_RENDERBUFFER_SIZE));
+              } catch (e) {
+                diagnostic("UNITY CANVAS context details unavailable: " + String(e && e.message || e));
+              }
+            }
+          }
+          return context;
+        };
+
+        let unityWatchdogCount = 0;
         setInterval(() => {
+          if (currentStage === "Unity initialization running") {
+            unityWatchdogCount++;
+            if (unityWatchdogCount === 3 || unityWatchdogCount === 9) {
+              diagnostic("UNITY STARTUP CHECK: canvas=" + canvas.width + "x" + canvas.height +
+                "; context request=" + unityContextType +
+                "; context created=" + unityContextCreated +
+                "; context requests=" + unityContextRequests +
+                "; progress=" + lastUnityPercent + "%");
+            }
+          }
           if (lastUnityProgressAt && performance.now() - lastUnityProgressAt > 15000) {
             diagnostic("WARNING: Unity progress unchanged for 15+ seconds (last " + lastUnityPercent + "%; stage " + currentStage + ")");
             lastUnityProgressAt = performance.now();
