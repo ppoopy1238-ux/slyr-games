@@ -264,35 +264,56 @@
           if (errorPopup) errorPopup.style.display = "none";
         });
         document.getElementById("error-copy").addEventListener("click", async () => {
-          const text = errorMessages.join("\\n\\n") || "No error details recorded.";
+          const text = diagnosticLines.join("\\n") + "\\n\\n--- ERROR EVENTS ---\\n" +
+            (errorMessages.join("\\n\\n") || "No error details recorded.");
           try {
             await navigator.clipboard.writeText(text);
-            showToast("Error details copied");
+            showToast("Full diagnostics copied");
           } catch (_) {
             if (errorList) {
+              errorList.textContent = text;
               const range = document.createRange();
               range.selectNodeContents(errorList);
               const selection = window.getSelection();
               selection.removeAllRanges();
               selection.addRange(range);
-              showToast("Select and copy the highlighted error text");
+              showToast("Select and copy the highlighted diagnostics");
             }
           }
         });
+        const diagnosticLines = [];
         function diagnostic(message) {
           const elapsed = ((performance.now() - bootStarted) / 1000).toFixed(1);
           const memory = performance.memory ? " | JS heap " + Math.round(performance.memory.usedJSHeapSize / 1048576) + "/" + Math.round(performance.memory.jsHeapSizeLimit / 1048576) + " MB" : "";
           const line = "[" + elapsed + "s] " + message + memory;
+          diagnosticLines.push(line);
           console.log("[KSP]", line);
           if (detail) { detail.textContent += "\n" + line; detail.scrollTop = detail.scrollHeight; }
         }
         function stage(name) { currentStage = name; diagnostic("STAGE: " + name); }
         window.addEventListener("error", event => {
-          const detailText = event.error && (event.error.stack || event.error.message) ? " | detail: " + (event.error.stack || event.error.message) : "";
-          const message = "WINDOW ERROR: " + (event.message || "unknown error") + (event.filename ? " (" + event.filename + ":" + event.lineno + ")" : "") + detailText;
+          const errorObject = event.error;
+          const detailText = errorObject
+            ? " | error=" + String(errorObject.name || "Error") + ": " +
+              String(errorObject.message || errorObject) +
+              (errorObject.stack ? " | stack: " + errorObject.stack : "")
+            : " | browser did not expose the cross-origin error details";
+          const sourceText = event.filename
+            ? " | source=" + event.filename + " | line=" + event.lineno + " | column=" + event.colno
+            : " | source/line/column unavailable";
+          const message = "WINDOW ERROR: " + (event.message || "unknown error") + sourceText + detailText;
           diagnostic(message);
           showErrorPopup(message);
-        });
+        }, true);
+        // Capture failed external resources (especially Unity framework scripts).
+        window.addEventListener("error", event => {
+          const target = event.target;
+          if (target && target !== window && (target.src || target.href)) {
+            const message = "RESOURCE LOAD ERROR: " + (target.src || target.href);
+            diagnostic(message);
+            showErrorPopup(message);
+          }
+        }, true);
         window.addEventListener("unhandledrejection", event => {
           const message = "UNHANDLED PROMISE: " + String(event.reason && (event.reason.stack || event.reason.message) || event.reason);
           diagnostic(message);
