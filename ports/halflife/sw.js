@@ -1,5 +1,5 @@
 // Serves this game's files from where its GitHub project publishes them, so the game runs on this site instead of sending you elsewhere.
-const CFG = {"base": "https://pixelsuft.github.io/hl/", "start": "", "rewrite": null, "isolate": false, "patches": null, "overrides": null, "id": "halflife"};
+const CFG = {"base": "https://pixelsuft.github.io/hl/", "start": "xash.html", "rewrite": null, "isolate": false, "patches": null, "overrides": null, "id": "halflife"};
 const BASE = CFG.base;
 const SHIM = "(function(){var P=" + JSON.stringify(CFG.id + ":") + ";var F=IDBFactory.prototype,op=F.open,del=F.deleteDatabase,dbs=F.databases;F.open=function(n){var a=[].slice.call(arguments);a[0]=P+n;return op.apply(this,a)};F.deleteDatabase=function(n){var a=[].slice.call(arguments);a[0]=P+n;return del.apply(this,a)};if(dbs)F.databases=function(){return dbs.call(this).then(function(l){return l.filter(function(d){return d.name.indexOf(P)===0}).map(function(d){return{name:d.name.slice(P.length),version:d.version}})})}})();";
 
